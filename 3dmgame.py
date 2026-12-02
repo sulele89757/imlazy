@@ -143,31 +143,10 @@ class ThreeDMGame:
     def check_task(self):
         try:
             response = self.request('get', 'https://bbs.3dmgame.com/home.php?mod=task')
-            # print(response.text)
+
             html = etree.HTML(response.text)
             task_rows = html.xpath('//div[@class="ptm"]//table//tr')
 
-            # for row in task_rows:
-            #     # 提取任务名称
-            #     task_name = row.xpath('.//td[2]//h3/a/text()')[0] if row.xpath('.//td[2]//h3/a/text()') else ""
-            #
-            #     # 提取任务描述
-            #     description = row.xpath('.//td[2]/p/text()')[0] if row.xpath('.//td[2]/p/text()') else ""
-            #
-            #     # 提取任务奖励
-            #     reward = row.xpath('.//td[3]/text()')[0].strip() if row.xpath('.//td[3]/text()') else ""
-            #
-            #     # 提取任务状态（可申请/不可申请）
-            #     is_available = len(row.xpath('.//td[4]//img[@alt="apply"]')) > 0
-            #
-            #     apply_link = row.xpath('.//td[4]/a[contains(@href, "do=apply")]/@href')[0] if row.xpath('.//td[4]/a[contains(@href, "do=apply")]/@href') else "无可用申请链接"
-            #
-            #     print(f"任务名称: {task_name}")
-            #     print(f"申请链接: {apply_link}")
-            #     print(f"描述: {description}")
-            #     print(f"奖励: {reward}")
-            #     print(f"是否可申请: {'是' if is_available else '否'}")
-            #     print("---")
             task_list = {}
             for row in task_rows:
                 task_name = row.xpath('.//td[2]//h3/a/text()')[0] if row.xpath('.//td[2]//h3/a/text()') else ""
