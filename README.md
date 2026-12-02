@@ -34,14 +34,17 @@ cookie 获取方式：浏览器登录站点后按 F12 打开开发者工具，�
 | --- | --- | --- | --- |
 | `FNNASCK` | fnnas_sign.py | 飞牛论坛任意请求的完整 Cookie 请求头 | 换行或 `@`、`&` 分隔 |
 | `BBS3DMCK` | 3dmgame.py | 3DM 论坛任意请求的完整 Cookie 请求头 | 换行或 `@`、`&` 分隔 |
+| `MOTOLA_COOKIE` / `MOTOLA_USER` / `MOTOLA_PASS` | motola_checkin.py | 摩托啦站点 Cookie 与重登账号密码 | 不支持多账号 |
 
 通知走青龙内置的 `notify.py`，推送渠道通过青龙面板的通知配置或 `BARK_PUSH`、`DD_BOT_TOKEN`、`FSKEY` 等环境变量启用，未配置则不推送。
 
 ## 通知
 
+统一格式：标题为脚本名（`飞牛论坛天天打卡` / `3dmgame论坛签到` / `Motola`），正文首行是「✅ 或 ❌ + 脚本名」和一句结论，空一行后是该次运行的完整明细。
+
 登录类脚本（fnnas_sign.py、3dmgame.py）用 `from notify import send` 推日志，这个模块**由青龙面板自带**，仓库里不放副本。若把项目的 notify.py 一起订阅进面板，虽然脚本能 `import` 到，但订阅清单会把每个 `.py` 文件都列成一次「添加成功」的任务项，多出一堆无意义任务；因此本仓库不含 notify.py。面板外本地运行时 import 失败，脚本打印 `发送通知消息失败：No module named 'notify'` 后继续执行，不影响签到结果。
 
-oil_price.py 不依赖该模块，直接调青龙内置的 `QLAPI.systemNotify`（取不到时退回环境变量 `QINGLONG_WEBHOOK`），渠道完全由面板「通知设置」决定。
+oil_price.py 与 motola_checkin.py 直接调青龙内置的 `QLAPI`（motola 在 `QLAPI` 不可用时退回 `notify` 模块），渠道由面板「通知设置」决定。
 
 ## 青龙任务名
 
@@ -65,6 +68,7 @@ cron: 5 0 * * *
 python fnnas_sign.py            # 正常打卡
 python fnnas_sign.py --dry-run  # 只校验登录态与令牌，不提交打卡
 python 3dmgame.py
+python motola_checkin.py        # 摩托啦签到
 ```
 
 建议定时（青龙里填 cron 表达式）：
@@ -73,6 +77,7 @@ python 3dmgame.py
 | --- | --- | --- |
 | fnnas_sign.py | `5 0 * * *` | 脚本头部注释同值；不建议卡零点附近，论坛对异常打卡有风控 |
 | 3dmgame.py | `0 9 */8 * * *` | 脚本头部注释同值 |
+| motola_checkin.py | `15 8 * * *` | 脚本头部注释同值 |
 
 ## 脚本说明
 
@@ -93,6 +98,14 @@ python 3dmgame.py
 ### oil_price.py
 
 每日国内成品油调价速报：抓取国家发改委公告，生成本轮调价日历、幅度与每升折算，并预估下一轮方向。详见文件头注释。
+
+### motola_checkin.py
+
+「摩托啦」（www.motola.cn）每日签到，单站点，直接运行不需要额外参数。
+
+- 流程：首页取 `ajax_nonce` → POST `action=zb_user_qiandao` → 解析 `status`（1 成功、0 今日已签）→ 拉 `/user/coin/` 读积分余额。
+- Cookie 失效时自动重登：取验证码图交给自建的 ddddocr 服务识别 → POST `action=zb_user_login`，最多重试 10 次验证码，成功后用 QLAPI 把新 Cookie 写回环境变量。
+- 依赖自建 OCR 服务（`ddddocr-fastapi`，默认 `http://ddddocr-fastapi:8000/ocr`），服务不可达时只剩「已登录且未过期」这一条路径可用。
 
 ## 已知问题与注意事项
 

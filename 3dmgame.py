@@ -18,7 +18,10 @@ import os
 
 
 send_msg = ''
-one_msg = ''
+
+SITE_NAME = '3dmgame论坛签到'
+# 本次执行的状态汇总，收集阶段由 Log 填写，通知与日志共用同一份结论
+RESULT = {'ok': None, 'line': ''}
 
 # 3dm 风控引导页特征：未携带（或携带了失效的）yxd_token 时，站点返回一段 156 字节的 JS 代码，
 # 内容为「写入 yxd_token cookie 后跳回原地址」。脚本不执行 JS，若直接解析该页会拿到空结果。
@@ -35,18 +38,34 @@ class CookieInvalid(Exception):
     """cookie 失效或风控无法绕过时抛出，供上层输出明确的失败原因。"""
 
 
-def Log(cont=''):
-    global send_msg, one_msg
+def Log(cont='', ok=None, brief=None):
+    """统一收集本次执行记录，main 结束时打印，便于青龙等平台留存日志。
+
+    参数：
+        cont：追加到通知正文的一行
+        ok：True 记成功、False 记失败、None 表示该行只进日志不算结论
+        brief：成功/失败结论里给用户看的一句摘要，缺省用 cont
+    """
+    global send_msg
     if cont:
-        one_msg += f'{cont}\n'
         send_msg += f'{cont}\n'
+    if ok is not None:
+        RESULT['ok'] = ok
+        RESULT['line'] = brief or cont
+
+
+def notify_body():
+    """按统一风格拼通知正文：首行状态徽标加站点名，随后是本次执行明细。"""
+    mark = '✅' if RESULT['ok'] else '❌'
+    return f"{mark} {SITE_NAME}\n{RESULT['line']}\n\n{send_msg.strip()}"
+
 
 # 发送通知消息
-def send_notification_message(title):
+def send_notification_message():
     try:
         from notify import send
         print("加载通知服务成功！")
-        send(title, send_msg)
+        send(SITE_NAME, notify_body())
     except Exception as e:
         print('发送通知消息失败！' + str(e))
 
@@ -249,14 +268,14 @@ class ThreeDMGame:
             else:
                 print(f'任务：《{task_name}》 有完成条件')
                 tree = etree.HTML(response.text)
-                tables = tree.xpath("//table[@class='tfm']//td[@class='bbda']/a/@href")[0]
-                # print(tables)
+                # 这个 xpath 取到的是任务要求访问的帖子链接（字符串），不是表格节点
+                task_link = tree.xpath("//table[@class='tfm']//td[@class='bbda']/a/@href")[0]
                 reply_td = tree.xpath("//table[@class='tfm']//td[@class='bbda'][contains(., '次')]/text()[normalize-space()]")[1]
                 reply_td = reply_td.replace(' ', '')
                 # print(reply_td)
                 reply_count = re.search(r'(\d+)次', reply_td).group(1) if re.search(r'(\d+)次', reply_td) else "未知"
-                if 'thread' in tables:
-                    response = self.request('get', f'https://bbs.3dmgame.com/{tables}')
+                if 'thread' in task_link:
+                    response = self.request('get', f'https://bbs.3dmgame.com/{task_link}')
                     formhash = re.search(r'name="formhash" value="(\w+)"', response.text).group(1)
                     fid_match = re.search(r"fid\s*=\s*parseInt\('(\d+)'\)", response.text).group(1)
                     tid_match = re.search(r"tid\s*=\s*parseInt\('(\d+)'\)", response.text).group(1)
@@ -273,7 +292,7 @@ class ThreeDMGame:
                             time.sleep(35)
                     print(f'已完成任务 《{task_name}》 回复指定文章要求')
                 else:
-                    response = self.request('get', f'https://bbs.3dmgame.com/{tables}')
+                    response = self.request('get', f'https://bbs.3dmgame.com/{task_link}')
                     result = re.findall(r'mod=redirect&tid=(\d+)&goto', response.text)
                     if len(result) > 0:
                         response = self.request('get', f'https://bbs.3dmgame.com/thread-{random.choice(result)}-1-1.html')
@@ -341,7 +360,7 @@ class ThreeDMGame:
         self.session.close()
         print('*' * 50)
         time.sleep(30)
-        Log('-' * 30)
+        Log('-' * 30, ok=True, brief='签到与任务处理完成')
 
 
 if __name__ == '__main__':
@@ -353,22 +372,32 @@ if __name__ == '__main__':
             bbs3dmck = [ck.strip() for ck in re.split("@|&", bbs3dmck) if ck.strip()]
             print(f'查找到{len(bbs3dmck)}个账号\n')
             z = 1
+            # 逐个账号记录成败，避免某个账号成功、另一个失败时结论被后者覆盖成单一的 ✅ 或 ❌
+            ok_count = 0
+            fail_lines = []
             for ck in bbs3dmck:
                 print(f'登录第{z}个账号')
                 threeDM = ThreeDMGame(ck)
                 # 单个账号异常（如 cookie 失效抛 CookieInvalid）只跳过该账号，不影响后续账号
                 try:
                     threeDM.main()
+                    ok_count += 1
                 except Exception as e:
                     print(f'第{z}个账号执行异常：{e}')
-                    Log(f'\n第{z}个账号执行异常：{e}')
+                    Log(f'\n第{z}个账号执行异常：{e}', ok=False)
+                    fail_lines.append(f'第{z}个账号：{e}')
                 z+= 1
+            if fail_lines:
+                detail = '\n'.join(fail_lines)
+                Log(detail, ok=False, brief=f'{ok_count} 个账号成功，{len(fail_lines)} 个账号失败')
+            else:
+                Log(f'{ok_count} 个账号全部完成', ok=True)
         else:
             print('无BBS3DMCK变量')
-            Log(f'\n未填入BBS3DMCK变量')
+            Log(f'\n未填入BBS3DMCK变量', ok=False)
     except Exception as e:
         print(e)
     try:
-        send_notification_message(title='3dmgame论坛签到')  # 发送通知
+        send_notification_message()  # 发送通知
     except Exception as e:
         print(e)

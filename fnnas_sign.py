@@ -36,13 +36,32 @@ class CookieInvalid(Exception):
     """cookie 失效或页面结构无法识别时抛出，供上层输出明确失败原因。"""
 
 
-def Log(cont=''):
-    """统一收集本次执行记录，main 结束时打印，便于青龙等平台留存日志。"""
-    global send_msg
-    send_msg += cont + '\n'
-
+SITE_NAME = '飞牛论坛天天打卡'
+# 本次执行的状态汇总，收集阶段由 Log 填写，通知与日志共用同一份结论
+RESULT = {'ok': None, 'line': ''}
 
 send_msg = ''
+
+
+def Log(cont='', ok=None, brief=None):
+    """统一收集本次执行记录，main 结束时打印，便于青龙等平台留存日志。
+
+    参数：
+        cont：追加到通知正文的一行
+        ok：True 记成功、False 记失败、None 表示该行只进日志不算结论
+        brief：成功/失败结论里给用户看的一句摘要，缺省用 cont
+    """
+    global send_msg
+    send_msg += cont + '\n'
+    if ok is not None:
+        RESULT['ok'] = ok
+        RESULT['line'] = brief or cont
+
+
+def notify_body():
+    """按统一风格拼通知正文：首行状态徽标加站点名，随后是本次执行明细。"""
+    mark = '✅' if RESULT['ok'] else '❌'
+    return f"{mark} {SITE_NAME}\n{RESULT['line']}\n\n{send_msg.strip()}"
 
 
 class FnSign:
@@ -105,11 +124,12 @@ class FnSign:
         if not match:
             # 按钮文案为「今日已打卡」时说明当天已签过，此时再访问 sign 令牌会被服务端判定为重复打卡
             if '今日已打卡' in html:
-                Log('今日已经打卡，无需重复打卡')
+                Log('今日已经打卡，无需重复打卡', ok=True)
                 return True
             raise CookieInvalid('页面中既没有「点击打卡」按钮也没有「今日已打卡」提示，插件页面结构可能已变化')
 
         if dry_run:
+            # 试运行不提交打卡，只用明细记录，不能打成功徽标推成「✅ 打卡成功」的通知
             Log(f'试运行：解析到打卡令牌 {match.group(1)}，未提交打卡')
             return None
 
@@ -121,17 +141,19 @@ class FnSign:
         Log(f'打卡后 最近打卡：{after.get("最近打卡", "未知")}，最近奖励：{after.get("最近奖励", "未知")}，'
             f'连续打卡：{after.get("连续打卡", "未知")}，累计打卡：{after.get("累计打卡", "未知")}')
         if before.get('累计打卡') == after.get('累计打卡'):
-            Log('打卡结果异常：累计打卡天数未变化，请手动到网页确认')
+            Log('打卡结果异常：累计打卡天数未变化，请手动到网页确认', ok=False)
             return False
-        Log('打卡成功')
+        # 成功结论里带上本次拿到的奖励，通知首行一眼能看出结果
+        reward = after.get('最近奖励', '未知')
+        Log('打卡成功', ok=True, brief=f'打卡成功，本次获得 {reward}')
         return True
 
 
-def send_notification_message(title):
+def send_notification_message():
     """调用青龙自带的 notify 发送通知，本地运行（无 notify 模块）时静默跳过，不影响打卡结果。"""
     try:
         from notify import send
-        send(title, send_msg)
+        send(SITE_NAME, notify_body())
     except Exception as e:
         print(f'发送通知消息失败：{e}')
 
@@ -144,27 +166,41 @@ def main():
     dry_run = '--dry-run' in sys.argv
     cookie_env = os.getenv('FNNASCK', '').strip()
     if not cookie_env:
-        Log('未填入 FNNASCK 变量')
+        Log('未填入 FNNASCK 变量', ok=False)
         print(send_msg)
+        # 配置缺失属于必须通知的失败，任何模式下都要推送
+        send_notification_message()
         return
 
     cookies = [c.strip() for c in re.split(r'[\n@&]+', cookie_env) if c.strip()]
     print(f'共发现 {len(cookies)} 个账号')
+    ok_count = 0
+    fail_lines = []
     for index, cookie in enumerate(cookies, 1):
         Log(f'--- 第 {index} 个账号 ---')
         try:
             FnSign(cookie).sign(dry_run=dry_run)
+            ok_count += 1
         except CookieInvalid as e:
-            Log(f'第 {index} 个账号失败：{e}')
-            continue
+            Log(f'第 {index} 个账号失败：{e}', ok=False)
+            fail_lines.append(f'第 {index} 个账号：{e}')
         except Exception as e:
-            Log(f'第 {index} 个账号执行异常：{e}')
-            continue
+            Log(f'第 {index} 个账号执行异常：{e}', ok=False)
+            fail_lines.append(f'第 {index} 个账号：{e}')
         if index < len(cookies):
             time.sleep(5)
 
+    # 多账号时用汇总结论收尾，避免最终 ✅/❌ 取决于最后一个账号的运气
+    if len(cookies) > 1:
+        if fail_lines:
+            Log('\n'.join(fail_lines), ok=False, brief=f'{ok_count} 个账号成功，{len(fail_lines)} 个账号失败')
+        elif not dry_run:
+            Log(f'{ok_count} 个账号全部完成', ok=True)
+
     print(send_msg)
-    send_notification_message('飞牛论坛天天打卡')
+    # 试运行只是本地校验，不推送通知
+    if not dry_run:
+        send_notification_message()
 
 
 if __name__ == '__main__':
