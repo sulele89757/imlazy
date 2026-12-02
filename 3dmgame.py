@@ -4,7 +4,7 @@
 网站：3dmgame论坛签到
 功能：签到、抽奖，金币可换现金买游戏
 食用方法：登录论坛后，浏览器F12打开抓包，https://bbs.3dmgame.com/home.php?mod=spacecp&ac=credit&showcredit=1抓这个url请求头的cookie包
-变量：bbs3dmck='cookie'  多个账号用换行分割
+变量：BBS3DMCK='cookie'  多个账号用换行（或 @ &）分割
 定时一天三次
 青龙需要安装lxml模块
 cron: 0 9 */8 * * *
@@ -104,7 +104,7 @@ class ThreeDMGame:
                 time.sleep(1)
                 continue
             if NEED_LOGIN_KEYWORD in response.text and NEED_LOGIN_MESSAGE_BOX in response.text:
-                raise CookieInvalid('cookie 已失效，请重新抓取 bbs3dmck 的 cookie')
+                raise CookieInvalid('cookie 已失效，请重新抓取 BBS3DMCK 的 cookie')
             return response
         raise CookieInvalid('多次请求仍被 yxd_token 风控页拦截，请稍后重试或更换出口 IP')
 
@@ -368,15 +368,12 @@ class ThreeDMGame:
 
 if __name__ == '__main__':
     try:
-        if 'bbs3dmck' in os.environ:
-            bbs3dmck = re.split("@|&", os.environ.get("bbs3dmck"))
-            print(f'查找到{len(bbs3dmck)}个账号\n')
-        else:
-            bbs3dmck = None
-            print('无bbs3dmck变量')
-            Log(f'\n未填入bbs3dmck变量')
-
+        # 统一改为读取大写环境变量 BBS3DMCK，与青龙面板里的变量命名习惯保持一致
+        bbs3dmck = os.getenv('BBS3DMCK', '').strip()
         if bbs3dmck:
+            # 一个变量里可以塞多个账号的 cookie，用 @ 或 & 分隔
+            bbs3dmck = [ck.strip() for ck in re.split("@|&", bbs3dmck) if ck.strip()]
+            print(f'查找到{len(bbs3dmck)}个账号\n')
             z = 1
             for ck in bbs3dmck:
                 print(f'登录第{z}个账号')
@@ -388,6 +385,9 @@ if __name__ == '__main__':
                     print(f'第{z}个账号执行异常：{e}')
                     Log(f'\n第{z}个账号执行异常：{e}')
                 z+= 1
+        else:
+            print('无BBS3DMCK变量')
+            Log(f'\n未填入BBS3DMCK变量')
     except Exception as e:
         print(e)
     try:

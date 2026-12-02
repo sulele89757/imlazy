@@ -5,7 +5,7 @@
 网站：飞牛私有云论坛（club.fnnas.com）天天打卡插件
 功能：获取当日打卡令牌并完成签到，输出签到前后的打卡动态与本次奖励
 食用方法：登录论坛后，浏览器 F12 打开抓包，复制任意 club.fnnas.com 请求的 Cookie 请求头完整内容
-变量：fnnasck='cookie'  多个账号用换行（或 @ &）分割，青龙面板「环境变量」里填该名称
+变量：FNNASCK='cookie'  多个账号用换行（或 @ &）分割，青龙面板「环境变量」里填该名称
 注意：论坛公告明确「请勿使用插件打卡」，本脚本仍属自动打卡，存在被核实后扣除飞牛币的风险，请自行权衡
 cron: 5 0 * * *
 """
@@ -75,7 +75,7 @@ class FnSign:
         html = resp.text
         uid = UID_RE.search(html)
         if not uid or uid.group(1) == '0' or '我的打卡动态' not in html:
-            raise CookieInvalid('cookie 已失效（页面显示未登录），请重新抓取 fnnasck')
+            raise CookieInvalid('cookie 已失效（页面显示未登录），请重新抓取 FNNASCK')
         return html
 
     def username(self, html):
@@ -138,14 +138,14 @@ def send_notification_message(title):
 
 
 def main():
-    """读取 fnnasck 环境变量，逐个账号执行打卡，单账号异常不影响后续账号。
+    """读取 FNNASCK 环境变量，逐个账号执行打卡，单账号异常不影响后续账号。
 
     命令行附加 --dry-run 时只校验登录态与令牌解析，不实际提交打卡。
     """
     dry_run = '--dry-run' in sys.argv
-    cookie_env = os.getenv('fnnasck', '').strip()
+    cookie_env = os.getenv('FNNASCK', '').strip()
     if not cookie_env:
-        Log('未填入 fnnasck 变量')
+        Log('未填入 FNNASCK 变量')
         print(send_msg)
         return
 
