@@ -1,0 +1,19 @@
+# Python 解释器与字节码缓存
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 本地调试产物与抓包留存的页面/凭据，禁止入库
+.probe/
+*.log
+*.html
+ck.txt
+cookie*.txt
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
