@@ -985,6 +985,29 @@ def report_to_html(md: str) -> str:
     return "".join(out)
 
 
+def build_title(today: dt.date, cycle: dict, forecast: dict | None) -> str:
+    """生成通知标题，日期取运行当天，结论必须对应当前而不是上一次调价。
+
+    today 为运行日期；cycle["last"] 是最近一次已发布公告；forecast 是下一轮预估。
+    当天已发布公告时用官方当日结果，否则用下一轮预估的方向与吨幅；
+    预估缺失（窗口已到、行情未取到或 --no-crude）时明确写「预估待定」，
+    不沿用上一次公告的「不作调整」或涨跌结论。返回纯文本标题。
+    """
+    title = "油价速报 %s" % today.strftime("%m-%d")
+    last = cycle.get("last")
+    if last and last.get("date") == today.isoformat():
+        # 公告当天官方结果即为当前结论，沿用原有标题口径
+        if last["kind"] == "hold":
+            return title + " 不作调整"
+        return title + " 汽油%+d元/吨" % last["gas"]
+    if forecast:
+        if forecast["kind"] == "hold":
+            return title + " 预计不作调整"
+        direction = {"up": "上调", "down": "下调"}[forecast["kind"]]
+        return title + " 预计%s%.0f元/吨" % (direction, abs(forecast["yuan"]))
+    return title + " 预估待定"
+
+
 def notify(title: str, content: str) -> str:
     """推送通知。
 
@@ -1088,13 +1111,8 @@ def main(argv: list[str] | None = None) -> int:
                           "realized": realized, "crude": crude}, ensure_ascii=False, indent=2, default=str))
 
     if args.notify:
-        # 标题带最关键信息，不调价时直接写明，省得点开正文
-        title = "油价速报 %s" % today.strftime("%m-%d")
-        if cycle["last"]:
-            if cycle["last"]["kind"] == "hold":
-                title += " 不作调整"
-            else:
-                title += " 汽油%+d元/吨" % cycle["last"]["gas"]
+        # 标题取当前结论：非公告日显示下一轮预估，不再把上次公告结果当标题
+        title = build_title(today, cycle, forecast)
         log(notify(title, report))
     return 0
 
