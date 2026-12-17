@@ -246,7 +246,7 @@ def do_browser_sign(pairs):
                     return True, '今日已签到（页面显示已完成）'
                 return False, '未找到签到入口或已签状态，页面结构可能已变化'
         if '去签到' not in (task.text or ''):
-            return True, '今日已签到（入口非「去签到」）'
+            return True, '页面显示今日已签到（入口非「去签到」）'
 
         task.click()
         time.sleep(1.5)
@@ -262,20 +262,52 @@ def do_browser_sign(pairs):
         clicked = click_cap_trigger(driver, mods)
         Log('已点击 Cap 验证按钮，等待计算' if clicked else '未出现 Cap 按钮（可能为隐形模式），等待前端自行完成')
 
-        # 轮询确认：状态区出现「已领取」，或任务入口变为「已完成」
+        # 轮询确认：只认「每日签到」弹窗自己的状态区，绝不扫整个 body——
+        # 页面上绑定邮箱/手机/QQ/微信等其它任务全是「已完成」，用 body 判断必然误报成功
         deadline = time.time() + 75
+        last_status_text = ''
+        last_task_text = ''
+        last_verify_text = ''
         while time.time() < deadline:
             time.sleep(3)
             try:
-                st = driver.find_element(By.CSS_SELECTOR, '.daily-check-in__status').text.strip()
-                if '已领取' in st or '今天再来' in st:
-                    return True, f'签到成功（{st}）'
+                last_status_text = driver.find_element(By.CSS_SELECTOR, '.daily-check-in__status').text.strip()
             except Exception:
                 pass
-            body = driver.find_element(By.TAG_NAME, 'body').text
-            if '每日签到' in body and '已完成' in body:
-                return True, '签到成功（任务状态：已完成）'
-        return False, '等待 75 秒未确认签到完成，Cap 可能未通过'
+            # 每日签到任务行自己的文案（去签到 / 已完成），不是整页 body
+            try:
+                rows = driver.find_elements(By.CSS_SELECTOR, 'button, .bbda, .xs2')
+                for row in rows:
+                    txt = (row.text or '').strip()
+                    if TASK_NAME in txt or '去签到' in txt:
+                        last_task_text = txt.replace('\n', ' ')[:80]
+                        break
+            except Exception:
+                pass
+            # Cap 验证弹窗的错误/状态提示
+            try:
+                for sel in ('.daily-check-in__status', '.captcha-trigger', 'cap-widget'):
+                    els = driver.find_elements(By.CSS_SELECTOR, sel)
+                    if els:
+                        last_verify_text = f'{sel}={len(els)}'
+                        break
+            except Exception:
+                pass
+            # 只认弹窗状态区明确出现已领取/明天再来，才算页面完成
+            if any(k in last_status_text for k in ('已领取', '明天再来', '今日已签到')):
+                return True, f'弹窗状态显示完成：{last_status_text}'
+            Log(f'等待中：弹窗状态="{last_status_text}"｜任务行="{last_task_text}"｜{last_verify_text}')
+        # 附诊断：Cap 组件数量、页面疑似拦截词，便于分析失败原因
+        diag = [f'弹窗状态文本="{last_status_text}"', f'任务行="{last_task_text}"']
+        try:
+            diag.append(f'cap-widget 数量={len(driver.find_elements(By.CSS_SELECTOR, "cap-widget"))}')
+            page = driver.find_element(By.TAG_NAME, 'body').text
+            for kw in ('验证失败', 'automated', 'instr_blocked', '安全验证', '请重试'):
+                if kw.lower() in page.lower():
+                    diag.append(f'页面出现疑似拦截词：{kw}')
+        except Exception:
+            pass
+        return False, '等待 75 秒弹窗未显示完成' + ('；' + '，'.join(diag) if diag else '')
     finally:
         try:
             driver.quit()
@@ -288,31 +320,49 @@ def sign_one(cookie, dry_run=False):
     pairs, err = parse_cookie(cookie)
     if err:
         raise ValueError(err)
-    status, points, err = query_status(pairs)
+    before_status, before_points, err = query_status(pairs)
     if err:
         raise RuntimeError(err)
-    Log(f'签到前状态：{"未签到" if status == 1 else "已签到"}，积分 {points}')
+    Log(f'签到前状态：{"未签到" if before_status == 1 else "已签到"}（status={before_status}），积分 {before_points}')
     if dry_run:
-        Log(f'试运行：只读查询完成，status={status}，未启动浏览器、未提交签到')
+        Log(f'试运行：只读查询完成，status={before_status}，未启动浏览器、未提交签到')
         return None
-    if status == 2:
+    if before_status == 2:
         Log('今日已签到，无需重复操作', ok=True, brief='今日已签到，无需重复操作')
         return True
-    if status != 1:
-        raise RuntimeError(f'未识别的签到状态：{status}，请检查页面结构')
-    success, msg = do_browser_sign(pairs)
-    if not success:
-        Log(f'签到失败：{msg}', ok=False, brief=msg)
+    if before_status != 1:
+        raise RuntimeError(f'未识别的签到状态：{before_status}，请检查页面结构')
+
+    page_ok, page_msg = do_browser_sign(pairs)
+    Log(f'页面观察：{"完成" if page_ok else "未完成"}｜{page_msg}')
+
+    # 关键：页面文案不作成功判据（其它任务的「已完成」会造成误报），
+    # 必须复查 API：status=2 或积分增加才算真正领到奖励
+    time.sleep(3)
+    after_status, after_points, err = query_status(pairs)
+    if err:
+        Log(f'签到后复查 API 失败：{err}', ok=False, brief='签到后复查失败，结果未知')
         return False
-    _, after_points, _ = query_status(pairs)
-    Log(msg, ok=True, brief=f'签到成功，当前积分 {after_points or points}')
-    return True
+    gained = (after_points - before_points) if (after_points and before_points) else None
+    Log(f'签到后复查：status={after_status}（前 {before_status}），积分 {after_points}（前 {before_points}），'
+        f'变化 {gained if gained is not None else "未知"}')
+    if after_status == 2 or (gained is not None and gained > 0):
+        Log('签到成功（API 复查确认）', ok=True,
+            brief=f'签到成功，积分 {after_points}' + (f'（+{gained}）' if gained else ''))
+        return True
+    Log(f'签到未成功：API 仍 status={after_status}、积分未增加；页面观察：{page_msg}',
+        ok=False, brief='签到未成功，详见日志')
+    return False
 
 
 def main():
     """读取 RYCK 环境变量并逐账号签到；--dry-run 只读查询不提交也不推送。"""
+    # 环境诊断：定时任务报「找不到脚本」时，日志可直接看出脚本实际路径与执行环境
+    import os as _os
+    Log(f'[环境诊断] 脚本={__file__}｜工作目录={_os.getcwd()}｜DISPLAY={_os.getenv("DISPLAY", "未设置")}'
+        f'｜参数={sys.argv[1:]}')
     dry_run = '--dry-run' in sys.argv
-    raw = __import__('os').getenv('RYCK', '').strip()
+    raw = _os.getenv('RYCK', '').strip()
     if not raw:
         Log('未填入 RYCK 变量', ok=False)
         print(send_msg)
