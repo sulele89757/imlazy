@@ -2,6 +2,7 @@
 
 ## [未发布]
 ### 新增
+- 新增 `rainyun_sign.py`：雨云每日签到精简脚本。基于 LeapYa/Rainyun-Qiandao 验证过的思路重写为青龙单文件风格，改用 Cookie 驱动（不存账号密码）；只读查询任务状态，已签则跳过，未签才用 Selenium 干净浏览器领取 500 积分并完成 Cap 点击验证，完成后复查并通知；支持多账号、`--dry-run` 与幂等跳过。新增依赖 `selenium`，Linux 无桌面需 Xvfb，不涉及迁移。
 - 新增 `pojie52_sign.py`：吾爱破解每日签到脚本。纯 Python 处理任务页的 WZWS WAF 动态挑战，校验首页登录态与 `qds.png`/`wbs.png` 签到状态，申请每日签到红包任务并在必要时补领奖励，最后复查首页；支持当天已签幂等跳过、多账号、`--dry-run`、有限网络重试与青龙 `notify` 推送。仅依赖 `requests`，不涉及配置迁移。
 
 ### 修复

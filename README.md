@@ -35,14 +35,15 @@ cookie 获取方式：浏览器登录站点后按 F12 打开开发者工具，�
 | `FNNASCK` | fnnas_sign.py | 飞牛论坛任意请求的完整 Cookie 请求头 | 换行或 `@`、`&` 分隔 |
 | `BBS3DMCK` | 3dmgame.py | 3DM 论坛任意请求的完整 Cookie 请求头 | 换行或 `@`、`&` 分隔 |
 | `PJ52CK` | pojie52_sign.py | 52pojie.cn 任意请求的完整 Cookie 请求头（脚本只取 `htVC_2132_auth`、`htVC_2132_saltkey`，可选 `htVC_2132_sid`） | 换行或 `@`、`&` 分隔 |
+| `RYCK` | rainyun_sign.py | 雨云 app.rainyun.com 任意请求的完整 Cookie 请求头（需含 `rain-session` 与 `X-CSRF-Token`） | 换行或 `@`、`&` 分隔 |
 
 通知走青龙内置的 `notify.py`，推送渠道通过青龙面板的通知配置或 `BARK_PUSH`、`DD_BOT_TOKEN`、`FSKEY` 等环境变量启用，未配置则不推送。
 
 ## 通知
 
-统一格式：标题为脚本名（`飞牛论坛天天打卡` / `3dmgame论坛签到` / `吾爱破解每日签到` / `国内油价速报`），正文首行是「✅ 或 ❌ + 脚本名」和一句结论，空一行后是该次运行的完整明细。
+统一格式：标题为脚本名（`飞牛论坛天天打卡` / `3dmgame论坛签到` / `吾爱破解每日签到` / `雨云每日签到` / `国内油价速报`），正文首行是「✅ 或 ❌ + 脚本名」和一句结论，空一行后是该次运行的完整明细。
 
-登录类脚本（fnnas_sign.py、3dmgame.py、pojie52_sign.py）用 `from notify import send` 推日志，这个模块**由青龙面板自带**，仓库里不放副本。若把项目的 notify.py 一起订阅进面板，虽然脚本能 `import` 到，但订阅清单会把每个 `.py` 文件都列成一次「添加成功」的任务项，多出一堆无意义任务；因此本仓库不含 notify.py。面板外本地运行时 import 失败，脚本打印 `发送通知消息失败：No module named 'notify'` 后继续执行，不影响签到结果。
+登录类脚本（fnnas_sign.py、3dmgame.py、pojie52_sign.py、rainyun_sign.py）用 `from notify import send` 推日志，这个模块**由青龙面板自带**，仓库里不放副本。若把项目的 notify.py 一起订阅进面板，虽然脚本能 `import` 到，但订阅清单会把每个 `.py` 文件都列成一次「添加成功」的任务项，多出一堆无意义任务；因此本仓库不含 notify.py。面板外本地运行时 import 失败，脚本打印 `发送通知消息失败：No module named 'notify'` 后继续执行，不影响签到结果。
 
 oil_price.py 直接调青龙内置的 `QLAPI`，渠道由面板「通知设置」决定。
 
@@ -69,6 +70,8 @@ python fnnas_sign.py            # 正常打卡
 python fnnas_sign.py --dry-run  # 只校验登录态与令牌，不提交打卡
 python pojie52_sign.py          # 吾爱破解正常签到
 python pojie52_sign.py --dry-run # 只校验登录态、WAF 与任务入口，不提交签到
+python rainyun_sign.py          # 雨云签到（需已装 selenium，且有图形环境）
+python rainyun_sign.py --dry-run # 只查状态与积分，不启动浏览器、不提交签到
 python 3dmgame.py
 ```
 
@@ -79,6 +82,7 @@ python 3dmgame.py
 | fnnas_sign.py | `5 0 * * *` | 脚本头部注释同值；不建议卡零点附近，论坛对异常打卡有风控 |
 | 3dmgame.py | `0 9 */8 * * *` | 脚本头部注释同值 |
 | pojie52_sign.py | `5 13 * * *` | 脚本头部注释同值；每天一次即可，首次运行后次日定时需与首次运行间隔满 24 小时 |
+| rainyun_sign.py | `5 9 * * *` | 脚本头部注释同值；每天一次即可，需要图形环境（Linux 无桌面用 Xvfb） |
 
 ## 脚本说明
 
@@ -107,6 +111,17 @@ python 3dmgame.py
 - 重复运行是幂等的：当天已签到只读首页即返回「今日已签到」，不会再次申请或领奖。
 - 支持 `--dry-run`：只读首页与任务页，验证登录态、WAF 与任务入口，不提交申请或领奖，也不推送通知。
 - 仅对只读请求和领奖请求做有限次数网络抖动重试；申请请求不自动重放，避免提交后响应丢失时重复申请。
+
+### rainyun_sign.py
+
+雨云（app.rainyun.com）每日签到，领取 500 积分。基于 [LeapYa/Rainyun-Qiandao](https://github.com/LeapYa/Rainyun-Qiandao) 验证过的思路精简重写为青龙单文件脚本，改用 Cookie 驱动、不存账号密码；不含代理池、截图、多通知渠道等无关功能。
+
+- 先用 `requests` 只读查询 `/user/reward/tasks`：当日已签到（`Status=2`）直接返回，不启动浏览器；未签到（`Status=1`）才进入浏览器流程。
+- 浏览器用 Selenium 启动有头 Chrome：关闭 `AutomationControlled` 与 `enable-automation` 开关，不注入 stealth/指纹脚本，只清理 ChromeDriver 的 `cdc_` 标记——Cap 会把篡改浏览器特征判为自动化。
+- 进入积分页后点「去签到」→ 选 `500 积分` → 点击 Cap 组件 shadowRoot 内的 `.captcha-trigger`（点击触发模式）→ 轮询状态区出现「已领取」或任务变「已完成」才算成功。
+- 重复运行是幂等的：当天已签到只读查询即返回，不会再次领奖。
+- 支持 `--dry-run`：只查询状态与积分，不启动浏览器、不提交签到、不推送通知。
+- 依赖 `requests` 与 `selenium`；Linux 无桌面的青龙需要安装 Chrome/ChromeDriver 并用 Xvfb 提供 `DISPLAY`。若 Cap 仍判定为自动化浏览器，脚本会超时失败并通知，不会误报成功。
 
 ### oil_price.py
 
