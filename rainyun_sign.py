@@ -218,8 +218,37 @@ def click_cap_trigger(driver, mods, wait_seconds=15):
     return False
 
 
+def ensure_display():
+    """Linux 无 DISPLAY 时自动启动 Xvfb，免去定时任务命令必须写 xvfb-run。
+
+    青龙任务命令是裸 `task xxx.py` 时不会设置 DISPLAY，有头 Chrome 会直接
+    "session not created: Chrome instance exited"。这里按需拉起一个 Xvfb 并设 DISPLAY。
+    Windows 本机已有桌面，直接返回；已有 DISPLAY 说明外部已用 xvfb-run 包好，也不重复启动。
+    """
+    import os as _os
+    import subprocess as _sp
+
+    if sys.platform != 'linux' or _os.getenv('DISPLAY'):
+        return
+    # Alpine/Debian 的 Xvfb 一般在 /usr/bin，先按 PATH 找，找不到再试绝对路径
+    xvfb_bin = 'Xvfb'
+    if not any(_os.path.exists(_os.path.join(p, 'Xvfb')) for p in _os.getenv('PATH', '').split(':')):
+        if _os.path.exists('/usr/bin/Xvfb'):
+            xvfb_bin = '/usr/bin/Xvfb'
+    try:
+        _sp.Popen([xvfb_bin, ':99', '-screen', '0', '1280x900x24'],
+                  stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+    except Exception as exc:
+        raise RuntimeError(f'无法自动启动 Xvfb（{xvfb_bin}）：{exc}；'
+                           f'请在青龙定时任务命令里改用 xvfb-run -a task ...') from exc
+    _os.environ['DISPLAY'] = ':99'
+    time.sleep(2)
+    Log('已自动启动 Xvfb（DISPLAY=:99），定时任务命令无需再写 xvfb-run')
+
+
 def do_browser_sign(pairs):
     """用 Selenium 完成一次真实浏览器签到，返回 (是否成功, 说明)。"""
+    ensure_display()
     mods = selenium_modules()
     driver = build_driver(mods)
     By, EC, WebDriverWait = mods['By'], mods['EC'], mods['WebDriverWait']
